@@ -38,7 +38,9 @@ export type Counter = {
   id: string;
   name: string;
   number: number;
-  status: 'active' | 'idle' | 'inactive' | string;
+  /** Admin-configured / API-resolved counter status. Do not infer Idle from empty queue. */
+  status: 'active' | 'idle' | 'break' | 'offline' | 'inactive' | string;
+  is_serving?: boolean;
 };
 
 export type FlatCounterTokenDisplayItem = Counter & {
@@ -125,6 +127,7 @@ export type CounterTokenDisplayItem = {
   assignedServices: ServiceMapping[];
   currentToken: CurrentToken | null;
   waitingTokens: WaitingToken[];
+  is_serving?: boolean;
 };
 
 export type PublicCounterTokenDisplayResponse = {

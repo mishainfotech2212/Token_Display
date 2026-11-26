@@ -48,9 +48,6 @@ const PAGE_HORIZONTAL_PADDING = 24;
 const COUNTER_GRID_GAP = 18;
 const MAX_COUNTER_COLUMNS = 4;
 const TICKER_HEIGHT = 46;
-const STATIC_HEALTH_TIP =
-  'Please drink enough water and avoid skipping your prescribed medicines.';
-
 type NormalizedTokenDisplay = Omit<PublicCounterTokenDisplayResponse, 'counters'> & {
   counters: CounterTokenDisplayItem[];
 };
@@ -168,15 +165,7 @@ const STATIC_TOKEN_DISPLAY: NormalizedTokenDisplay = {
       duration_seconds: 10,
     },
   ],
-  healthTips: [
-    {
-      id: 'static-health-tip',
-      title: 'Health Tip',
-      message: STATIC_HEALTH_TIP,
-      assignedDoctor: null,
-      status: 'active',
-    },
-  ],
+  healthTips: [],
 };
 
 export default function HomeScreen() {
@@ -673,6 +662,46 @@ function getAssignedDoctorDisplayText(item: CounterTokenDisplayItem) {
   return serviceNames ? `${doctorName} - ${serviceNames}` : doctorName;
 }
 
+function formatCounterStatusLabel(status: string | undefined, isServing: boolean) {
+  if (isServing) {
+    return 'Now Serving';
+  }
+  const normalized = (status || 'active').toLowerCase();
+  switch (normalized) {
+    case 'active':
+      return 'Active';
+    case 'idle':
+      return 'Idle';
+    case 'break':
+    case 'on_break':
+      return 'On Break';
+    case 'offline':
+    case 'inactive':
+    case 'disabled':
+      return 'Offline';
+    default:
+      return normalized.charAt(0).toUpperCase() + normalized.slice(1);
+  }
+}
+
+function getCounterStatusBadgeStyle(status: string | undefined, isServing: boolean) {
+  if (isServing) {
+    return styles.servingBadge;
+  }
+  const normalized = (status || 'active').toLowerCase();
+  if (normalized === 'active') {
+    return styles.activeStatusBadge;
+  }
+  if (normalized === 'break' || normalized === 'on_break') {
+    return styles.breakStatusBadge;
+  }
+  if (normalized === 'offline' || normalized === 'inactive' || normalized === 'disabled') {
+    return styles.offlineStatusBadge;
+  }
+  // idle / unknown
+  return styles.idleStatusBadge;
+}
+
 function CounterCard({
   item,
   labels,
@@ -685,11 +714,14 @@ function CounterCard({
   width: number;
 }) {
   const currentToken = item.currentToken;
+  const isServing = !!currentToken;
   const nextTokens = item.waitingTokens.slice(0, 3);
   const counterLabel = getCompactCounterLabel(labels.counter);
   const counterName = item.counter.name?.trim() ?? '';
   const showLabelPrefix = shouldPrefixCounterLabel(counterName);
   const staffName = getAssignedDoctorDisplayText(item);
+  const statusLabel = formatCounterStatusLabel(item.counter.status, isServing);
+  const statusBadgeStyle = getCounterStatusBadgeStyle(item.counter.status, isServing);
 
   return (
     <View
@@ -725,11 +757,11 @@ function CounterCard({
         </View>
         <View
           style={[
-            styles.servingBadge,
+            statusBadgeStyle,
             { paddingHorizontal: 17 * scale, paddingVertical: 8 * scale },
           ]}>
           <Text style={[styles.servingBadgeText, { fontSize: 15 * scale, lineHeight: 20 * scale }]}>
-            Now Serving
+            {statusLabel}
           </Text>
         </View>
       </View>
@@ -826,8 +858,8 @@ function ClinicUpdatesPanel({
 }) {
   const mediaKind = getMediaKind(media);
   const showPlaceholder = !media.url && !media.text_content;
-  const healthTipTitle = healthTip?.title?.trim() || 'Health Tip';
-  const healthTipMessage = healthTip?.message?.trim() || STATIC_HEALTH_TIP;
+  const healthTipMessage = healthTip?.message?.trim() || '';
+  const showHealthTip = healthTipMessage.length > 0;
 
   return (
     <View style={styles.clinicUpdatesPanel}>
@@ -880,22 +912,24 @@ function ClinicUpdatesPanel({
           )}
         </View>
 
-        <View
-          style={[
-            styles.healthTipCard,
-            {
-              borderRadius: 12 * scale,
-              paddingHorizontal: 18 * scale,
-              paddingVertical: 16 * scale,
-            },
-          ]}>
-          <Text style={[styles.healthTipTitle, { fontSize: 19 * scale, lineHeight: 25 * scale }]}>
-            {healthTipTitle}
-          </Text>
-          <Text style={[styles.healthTipText, { fontSize: 16 * scale, lineHeight: 24 * scale }]}>
-            {healthTipMessage}
-          </Text>
-        </View>
+        {showHealthTip ? (
+          <View
+            style={[
+              styles.healthTipCard,
+              {
+                borderRadius: 12 * scale,
+                paddingHorizontal: 18 * scale,
+                paddingVertical: 16 * scale,
+              },
+            ]}>
+            <Text style={[styles.healthTipTitle, { fontSize: 19 * scale, lineHeight: 25 * scale }]}>
+              Health Tips
+            </Text>
+            <Text style={[styles.healthTipText, { fontSize: 16 * scale, lineHeight: 24 * scale }]}>
+              {healthTipMessage}
+            </Text>
+          </View>
+        ) : null}
       </View>
     </View>
   );
@@ -1234,8 +1268,9 @@ function getDisplayLabels(
 }
 
 function getActiveHealthTip(displayResponse: NormalizedTokenDisplay | PublicCounterTokenDisplayResponse | null) {
-  const healthTips = displayResponse?.healthTips ?? STATIC_TOKEN_DISPLAY.healthTips ?? [];
-  return healthTips.find((tip) => tip.status?.toLowerCase() === 'active') ?? healthTips[0] ?? null;
+  const healthTips = Array.isArray(displayResponse?.healthTips) ? displayResponse.healthTips : [];
+  const withMessage = healthTips.filter((tip) => Boolean(tip?.message?.trim()));
+  return withMessage.find((tip) => tip.status?.toLowerCase() === 'active') ?? withMessage[0] ?? null;
 }
 
 function mergeTokenDisplayWithFallback(
@@ -1313,7 +1348,8 @@ function mergeTokenDisplayWithFallback(
             item.duration_seconds ?? fallbackMedia[index % fallbackMedia.length]?.duration_seconds ?? 10,
         }))
       : fallbackMedia,
-    healthTips: hasResponseHealthTips ? response.healthTips : STATIC_TOKEN_DISPLAY.healthTips,
+    // Never fall back to hardcoded tips — only admin/API content.
+    healthTips: hasResponseHealthTips ? response.healthTips : [],
   };
 }
 
@@ -1960,6 +1996,34 @@ const styles = StyleSheet.create({
   },
   servingBadge: {
     backgroundColor: '#315bd6',
+    borderRadius: 999,
+    paddingHorizontal: 15,
+    paddingVertical: 7,
+    flexShrink: 0,
+  },
+  activeStatusBadge: {
+    backgroundColor: '#16a34a',
+    borderRadius: 999,
+    paddingHorizontal: 15,
+    paddingVertical: 7,
+    flexShrink: 0,
+  },
+  idleStatusBadge: {
+    backgroundColor: '#ca8a04',
+    borderRadius: 999,
+    paddingHorizontal: 15,
+    paddingVertical: 7,
+    flexShrink: 0,
+  },
+  breakStatusBadge: {
+    backgroundColor: '#ea580c',
+    borderRadius: 999,
+    paddingHorizontal: 15,
+    paddingVertical: 7,
+    flexShrink: 0,
+  },
+  offlineStatusBadge: {
+    backgroundColor: '#6b7280',
     borderRadius: 999,
     paddingHorizontal: 15,
     paddingVertical: 7,
