@@ -37,6 +37,7 @@ import {
   TokenDisplayTicker,
   WaitingToken,
 } from '@/services/api-types';
+import { appLog } from '@/services/app-log';
 import { saveDisplaySetup, loadDisplaySetup } from '@/services/display-setup-storage';
 import { publicBranchesApi } from '@/services/public-branches-api';
 import { publicCounterTokenDisplayApi } from '@/services/public-counter-token-display-api';
@@ -241,6 +242,7 @@ export default function HomeScreen() {
     }
 
     setError(null);
+    appLog('load branches', { branchCode: normalizedCode });
     setIsLoadingBranches(true);
     setSelectedBranch(null);
     setTokenDisplay(null);
@@ -250,7 +252,14 @@ export default function HomeScreen() {
       const response = await publicBranchesApi.getBranches({ branchCode: normalizedCode });
       setOrganization(response.organization);
       setBranches(response.branches);
+      appLog('branches loaded', {
+        organization: response.organization.name,
+        count: response.branches.length,
+      });
     } catch (loadError) {
+      appLog('branches failed', {
+        error: loadError instanceof Error ? loadError.message : String(loadError),
+      });
       setError(loadError instanceof Error ? loadError.message : 'Unable to load branches.');
     } finally {
       setIsLoadingBranches(false);
@@ -292,14 +301,27 @@ export default function HomeScreen() {
       }
 
       setError(null);
+      appLog(isInitialLoad ? 'load display' : 'refresh display', {
+        branchId: branch.id,
+        branchName: branch.name,
+      });
 
       try {
         const response = await publicCounterTokenDisplayApi.getTokenDisplay({ branch_id: branch.id });
         setTokenDisplay(response);
+        appLog('display updated', {
+          branchId: branch.id,
+          counters: response.counters?.length ?? 0,
+          status: response.displayStatus,
+        });
         if (!getDisplayIssue(response)) {
           announceChangedTokens(response, isInitialLoad);
         }
       } catch (loadError) {
+        appLog('display failed', {
+          branchId: branch.id,
+          error: loadError instanceof Error ? loadError.message : String(loadError),
+        });
         setError(loadError instanceof Error ? loadError.message : 'Unable to load token display.');
       } finally {
         setIsLoadingDisplay(false);
@@ -314,6 +336,7 @@ export default function HomeScreen() {
     setTokenDisplay(null);
     setActiveMediaIndex(0);
     previousServingTokensRef.current = new Map();
+    appLog('branch selected', { id: branch.id, name: branch.name });
     if (organization) {
       void saveDisplaySetup({
         branchCode: branchCode.trim(),
@@ -326,6 +349,7 @@ export default function HomeScreen() {
   };
 
   const resetToBranchCode = () => {
+    appLog('back to branch code');
     setOrganization(null);
     setBranches([]);
     setSelectedBranch(null);
@@ -342,8 +366,17 @@ export default function HomeScreen() {
     let active = true;
     void (async () => {
       try {
+        appLog('setup load start');
         const saved = await loadDisplaySetup();
-        if (!active || !saved) return;
+        if (!active || !saved) {
+          appLog('setup empty, showing branch code');
+          return;
+        }
+        appLog('setup restored', {
+          branchCode: saved.branchCode,
+          branchId: saved.selectedBranch.id,
+          branchName: saved.selectedBranch.name,
+        });
         setBranchCode(saved.branchCode);
         setOrganization(saved.organization);
         setBranches(saved.branches);
