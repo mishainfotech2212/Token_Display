@@ -37,6 +37,7 @@ import {
   TokenDisplayTicker,
   WaitingToken,
 } from '@/services/api-types';
+import { saveDisplaySetup, loadDisplaySetup } from '@/services/display-setup-storage';
 import { publicBranchesApi } from '@/services/public-branches-api';
 import { publicCounterTokenDisplayApi } from '@/services/public-counter-token-display-api';
 import { DisplayLanguage, speechService } from '@/services/speech-service';
@@ -171,6 +172,7 @@ const STATIC_TOKEN_DISPLAY: NormalizedTokenDisplay = {
 export default function HomeScreen() {
   const { height, width } = useWindowDimensions();
   const [branchCode, setBranchCode] = useState('');
+  const [setupHydrated, setSetupHydrated] = useState(false);
   const [organization, setOrganization] = useState<Organization | null>(null);
   const [branches, setBranches] = useState<Branch[]>([]);
   const [selectedBranch, setSelectedBranch] = useState<Branch | null>(null);
@@ -312,6 +314,14 @@ export default function HomeScreen() {
     setTokenDisplay(null);
     setActiveMediaIndex(0);
     previousServingTokensRef.current = new Map();
+    if (organization) {
+      void saveDisplaySetup({
+        branchCode: branchCode.trim(),
+        organization,
+        branches,
+        selectedBranch: branch,
+      });
+    }
     void loadTokenDisplay(branch, true);
   };
 
@@ -325,13 +335,28 @@ export default function HomeScreen() {
     speechService.stop();
   };
 
-  const resetToBranches = () => {
-    setSelectedBranch(null);
-    setTokenDisplay(null);
-    setError(null);
-    previousServingTokensRef.current = new Map();
-    speechService.stop();
-  };
+  const loadTokenDisplayRef = useRef(loadTokenDisplay);
+  loadTokenDisplayRef.current = loadTokenDisplay;
+
+  useEffect(() => {
+    let active = true;
+    void (async () => {
+      try {
+        const saved = await loadDisplaySetup();
+        if (!active || !saved) return;
+        setBranchCode(saved.branchCode);
+        setOrganization(saved.organization);
+        setBranches(saved.branches);
+        setSelectedBranch(saved.selectedBranch);
+        void loadTokenDisplayRef.current(saved.selectedBranch, true);
+      } finally {
+        if (active) setSetupHydrated(true);
+      }
+    })();
+    return () => {
+      active = false;
+    };
+  }, []);
 
   useEffect(() => {
     if (!selectedBranch) {
@@ -378,6 +403,14 @@ export default function HomeScreen() {
     return () => clearInterval(interval);
   }, []);
 
+  if (!setupHydrated) {
+    return (
+      <SafeAreaView style={[styles.page, styles.centerPage]}>
+        <LoadingState label="Loading display..." />
+      </SafeAreaView>
+    );
+  }
+
   if (selectedDisplayBranch) {
     return (
       <SafeAreaView
@@ -394,7 +427,6 @@ export default function HomeScreen() {
             scale={displayScale}
             title={displayData?.branch.name ?? selectedDisplayBranch.name}
             subtitle={`Live ${labels.counter} Display`}
-            onBack={resetToBranches}
             centerContent={
               <View
                 style={[
@@ -421,7 +453,13 @@ export default function HomeScreen() {
           {isLoadingDisplay && !displayData ? (
             <LoadingState label="Loading counter display..." />
           ) : displayIssue ? (
-            <DisplayStatusCard issue={displayIssue} onBack={resetToBranches} scale={displayScale} />
+            <DisplayStatusCard
+              issue={displayIssue}
+              onRetry={() => {
+                void loadTokenDisplay(selectedDisplayBranch, true);
+              }}
+              scale={displayScale}
+            />
           ) : (
             <>
               {showTopTicker && <TickerBanner ticker={ticker} scale={displayScale} width={displayShellWidth} />}
@@ -1046,11 +1084,11 @@ type DisplayIssue = 'offline' | 'missing';
 
 function DisplayStatusCard({
   issue,
-  onBack,
+  onRetry,
   scale,
 }: {
   issue: DisplayIssue;
-  onBack: () => void;
+  onRetry: () => void;
   scale: number;
 }) {
   const isOffline = issue === 'offline';
@@ -1105,7 +1143,7 @@ function DisplayStatusCard({
         </Text>
 
         <Pressable
-          onPress={onBack}
+          onPress={onRetry}
           style={({ pressed }) => [
             styles.displayStatusButton,
             {
@@ -1115,9 +1153,7 @@ function DisplayStatusCard({
             },
             pressed && styles.pressed,
           ]}>
-          <Text style={[styles.displayStatusButtonText, { fontSize: 16 * scale }]}>
-            {'<  Back to branches'}
-          </Text>
+          <Text style={[styles.displayStatusButtonText, { fontSize: 16 * scale }]}>Retry</Text>
         </Pressable>
       </View>
     </View>
