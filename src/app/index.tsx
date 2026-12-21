@@ -39,6 +39,7 @@ import {
 } from '@/services/api-types';
 import { appLog } from '@/services/app-log';
 import { saveDisplaySetup, loadDisplaySetup } from '@/services/display-setup-storage';
+import { resolveMediaUrl } from '@/services/api-config';
 import { publicBranchesApi } from '@/services/public-branches-api';
 import { publicCounterTokenDisplayApi } from '@/services/public-counter-token-display-api';
 import { DisplayLanguage, speechService } from '@/services/speech-service';
@@ -202,7 +203,10 @@ export default function HomeScreen() {
   const showTopTicker = shouldShowTicker(ticker, 'top');
   const showBottomTicker = shouldShowTicker(ticker, 'bottom');
   const labels = useMemo(() => getDisplayLabels(displayData, organization), [displayData, organization]);
-  const mediaItems = useMemo(() => displayData?.media ?? [], [displayData?.media]);
+  const mediaItems = useMemo(
+    () => (displayData?.media ?? []).map((item) => ({ ...item, url: resolveMediaUrl(item.url) })),
+    [displayData?.media],
+  );
   const activeHealthTip = useMemo(() => getActiveHealthTip(displayData), [displayData]);
   const hasMedia = mediaItems.length > 0;
   const currentMediaIndex = mediaItems.length ? Math.min(activeMediaIndex, mediaItems.length - 1) : 0;
